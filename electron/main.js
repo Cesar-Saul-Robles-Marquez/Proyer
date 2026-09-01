@@ -78,6 +78,8 @@ function createWindow() {
     windowY = targetDisplay.bounds.y + Math.round((targetDisplay.bounds.height - 600) / 2);
   }
 
+  const isAlwaysOnTop = store['proyer_always_on_top'] !== undefined ? store['proyer_always_on_top'] : false;
+
   const mainWindow = new BrowserWindow({
     width: 410,
     height: 600,
@@ -85,7 +87,7 @@ function createWindow() {
     y: windowY,
     frame: false,
     transparent: true,
-    alwaysOnTop: true,
+    alwaysOnTop: isAlwaysOnTop,
     center: false,
     resizable: false, // Formato vertical fijo
     webPreferences: {
@@ -116,6 +118,34 @@ function createWindow() {
   
   ipcMain.on('close-window', () => {
     mainWindow.close();
+  });
+
+  ipcMain.on('set-always-on-top', (event, flag) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(flag);
+      const curStore = readStore();
+      curStore['proyer_always_on_top'] = flag;
+      writeStore(curStore);
+    }
+  });
+
+  ipcMain.on('move-to-display', (event, displayId) => {
+    const displays = screen.getAllDisplays();
+    const target = displays.find(d => d.id === displayId);
+    if (target && mainWindow && !mainWindow.isDestroyed()) {
+      const curStore = readStore();
+      const curSettings = curStore['proyer_monitor_settings'] || { positions: {} };
+      const savedPos = curSettings.positions && curSettings.positions[target.id];
+      let newX, newY;
+      if (savedPos && savedPos.x !== undefined && savedPos.y !== undefined) {
+        newX = savedPos.x;
+        newY = savedPos.y;
+      } else {
+        newX = target.bounds.x + Math.round((target.bounds.width - 410) / 2);
+        newY = target.bounds.y + Math.round((target.bounds.height - 600) / 2);
+      }
+      mainWindow.setPosition(newX, newY);
+    }
   });
 
   console.log('[Main Process] Window created. Removing menu...');

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Play, Pause, SkipForward, SkipBack, Heart, Music, Plus, Trash2, Shuffle, Volume2, Dices, MoreVertical, ListVideo, X } from 'lucide-react';
 
 import { 
@@ -66,7 +67,7 @@ const AudioVisualizer = ({ isPlaying }: { isPlaying: boolean }) => {
       {[...Array(12)].map((_, i) => (
         <div 
           key={i} 
-          className={isPlaying ? "eq-bar" : "w-[10px] bg-white/40 border border-white/60 h-2 rounded-full shadow-sm"} 
+          className={isPlaying ? "eq-bar" : "w-[10px] bg-white/40 border border-white/60 h-2 rounded-full shadow-sm transition-all duration-300"} 
           style={isPlaying ? { animationDuration: `${0.3 + Math.random() * 0.5}s`, animationDelay: `${Math.random() * 0.5}s` } : {}}
         />
       ))}
@@ -89,22 +90,24 @@ const MarqueeTitle = ({ title, isQueueOpen }: { title: string, isQueueOpen: bool
     return () => clearTimeout(timer);
   }, [title, isQueueOpen]);
 
-  const textSizeClass = isQueueOpen ? 'text-lg' : 'text-3xl';
+  const textSizeClass = isQueueOpen ? 'text-sm font-bold' : 'text-xl font-extrabold';
 
   return (
-    <div ref={containerRef} className={`w-full overflow-hidden whitespace-nowrap mb-1 relative z-10 ${isOverflowing ? 'mask-edges' : 'text-center'}`}>
+    <div ref={containerRef} className={`w-full overflow-hidden whitespace-nowrap mb-0.5 relative z-10 ${isOverflowing ? 'mask-edges' : 'text-center'}`}>
       <div 
-         className={`font-bold text-[#00b4d8] transition-all flex w-max ${isOverflowing ? 'marquee-animation' : 'mx-auto'} ${textSizeClass}`} 
+         className={`text-[#00b4d8] transition-all flex w-max ${isOverflowing ? 'marquee-animation' : 'mx-auto'} ${textSizeClass}`} 
          style={{ textShadow: '0 2px 4px rgba(255,255,255,0.9)' }}
       >
-        <span ref={textRef} className={isOverflowing ? 'pl-8 pr-16' : ''}>{title}</span>
-        {isOverflowing && <span className="pl-8 pr-16">{title}</span>}
+        <span ref={textRef} className={isOverflowing ? 'pl-4 pr-12' : ''}>{title}</span>
+        {isOverflowing && <span className="pl-4 pr-12">{title}</span>}
       </div>
     </div>
   );
 };
 
-export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ sidebarPosition = 'left' }) => {
+
+
+export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right', sidebarMode?: 'full' | 'tab' }> = ({ sidebarPosition = 'left', sidebarMode = 'full' }) => {
   // Persistence States
   const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
   const [favorites, setFavorites] = useState<FavoriteTrack[]>([]);
@@ -124,6 +127,7 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
   const [activeQueue, setActiveQueue] = useState<string[]>([]);
   const [currentQueueIndex, setCurrentQueueIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isLoadingTrack, setIsLoadingTrack] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
   const [volume, setVolume] = useState<number>(75);
@@ -136,8 +140,24 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
   // Context Menu State
   const [contextMenu, setContextMenu] = useState<{ visible: boolean, x: number, y: number, playlistId: string | null }>({ visible: false, x: 0, y: 0, playlistId: null });
   
+  // Animation States
+  const [isRevealing, setIsRevealing] = useState(false);
+  const [displayedTrackInfo, setDisplayedTrackInfo] = useState(currentTrackInfo);
+  
+  useEffect(() => {
+    if (currentTrackInfo.id !== displayedTrackInfo.id) {
+      if (!isLoadingTrack) {
+        setIsRevealing(true);
+        setDisplayedTrackInfo(currentTrackInfo);
+        const timer = setTimeout(() => setIsRevealing(false), 450);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [currentTrackInfo, isLoadingTrack, displayedTrackInfo.id]);
+  
   const playerRef = useRef<any>(null);
   const progressIntervalRef = useRef<any>(null);
+  const onStateChangeRef = useRef<any>(null);
 
   useEffect(() => {
     const loadInitialData = async () => {
@@ -189,7 +209,9 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
           onReady: (event: any) => {
             event.target.setVolume(volume);
           },
-          onStateChange: handlePlayerStateChange
+          onStateChange: (event: any) => {
+            if (onStateChangeRef.current) onStateChangeRef.current(event);
+          }
         }
       });
     } catch (e) {
@@ -228,17 +250,25 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
     const state = event.data;
     if (state === 1) { // Playing
       setIsPlaying(true);
+      setIsLoadingTrack(false);
+      setIsRevealing(true);
+      setTimeout(() => setIsRevealing(false), 450);
       const data = playerRef.current.getVideoData();
       if (data) {
         updateActiveTrackMetadata(data.video_id, data.title, data.author);
       }
-    } else if (state === 2 || state === 0) {
+    } else if (state === 3 || state === -1) { // Buffering or Unstarted
+      setIsLoadingTrack(true);
+    } else if (state === 2) { // Paused
       setIsPlaying(false);
-    }
-    if (state === 0) {
+      setIsLoadingTrack(false);
+      setIsRevealing(false);
+    } else if (state === 0) { // Ended
+      setIsLoadingTrack(true);
       handleNext();
     }
   };
+  onStateChangeRef.current = handlePlayerStateChange;
 
   const updateActiveTrackMetadata = (id: string, rawTitle: string, rawAuthor: string) => {
     const title = rawTitle || 'Cargando...';
@@ -292,11 +322,12 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
     setActivePlaylistId(playlistId);
     setCurrentQueueIndex(0);
     setIsPlaying(false);
+    setIsLoadingTrack(autoplay);
     
     // Use cuePlaylist to load the playlist internally and get its ids
     playerRef.current.cuePlaylist({ listType: 'playlist', list: playlistId });
     
-    setTimeout(() => {
+    const checkPlaylistLoaded = (attempts = 0) => {
       if (playerRef.current && typeof playerRef.current.getPlaylist === 'function') {
         const ids = playerRef.current.getPlaylist();
         if (ids && ids.length > 0) {
@@ -308,42 +339,73 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
           });
           
           if (autoplay) {
+            setIsLoadingTrack(true);
             playerRef.current.loadVideoById(ids[0]);
           } else {
             playerRef.current.cueVideoById(ids[0]);
           }
+          return;
         }
       }
-    }, 1000);
+      if (attempts < 50) { // Max 5 seconds
+        setTimeout(() => checkPlaylistLoaded(attempts + 1), 100);
+      }
+    };
+    
+    setTimeout(() => checkPlaylistLoaded(0), 100);
   };
 
   const handlePlayPause = () => {
     if (!playerRef.current || activeQueue.length === 0) return;
-    isPlaying ? playerRef.current.pauseVideo() : playerRef.current.playVideo();
+    if (isPlaying || isLoadingTrack) {
+      playerRef.current.pauseVideo();
+      setIsPlaying(false);
+      setIsLoadingTrack(false);
+    } else {
+      setIsLoadingTrack(true);
+      playerRef.current.playVideo();
+    }
   };
 
   const handleNext = () => {
     if (!playerRef.current || activeQueue.length === 0) return;
-    const nextIdx = currentQueueIndex + 1;
-    if (nextIdx < activeQueue.length) {
-      setCurrentQueueIndex(nextIdx);
-      playerRef.current.loadVideoById(activeQueue[nextIdx]);
-    } else {
-      setCurrentQueueIndex(0);
-      playerRef.current.loadVideoById(activeQueue[0]);
+    setIsLoadingTrack(true);
+    const nextIdx = (currentQueueIndex + 1) % activeQueue.length;
+    setCurrentQueueIndex(nextIdx);
+    const nextId = activeQueue[nextIdx];
+    if (nextId) {
+      if (trackCache[nextId]) {
+        setCurrentTrackInfo({ id: nextId, title: trackCache[nextId].title, author: trackCache[nextId].author });
+      } else {
+        setCurrentTrackInfo(prev => ({ id: nextId, title: 'Cargando pista...', author: prev.author }));
+      }
+      playerRef.current.loadVideoById(nextId);
+    }
+  };
+
+  const handleForcePrev = (e?: React.MouseEvent) => {
+    if (e) e.preventDefault();
+    if (!playerRef.current || activeQueue.length === 0) return;
+    setIsLoadingTrack(true);
+    const prevIdx = currentQueueIndex - 1 >= 0 ? currentQueueIndex - 1 : activeQueue.length - 1;
+    setCurrentQueueIndex(prevIdx);
+    const prevId = activeQueue[prevIdx];
+    if (prevId) {
+      if (trackCache[prevId]) {
+        setCurrentTrackInfo({ id: prevId, title: trackCache[prevId].title, author: trackCache[prevId].author });
+      } else {
+        setCurrentTrackInfo(prev => ({ id: prevId, title: 'Cargando pista...', author: prev.author }));
+      }
+      playerRef.current.loadVideoById(prevId);
     }
   };
 
   const handlePrev = () => {
     if (!playerRef.current || activeQueue.length === 0) return;
-    const prevIdx = currentQueueIndex - 1;
-    if (prevIdx >= 0) {
-      setCurrentQueueIndex(prevIdx);
-      playerRef.current.loadVideoById(activeQueue[prevIdx]);
+    if (currentTime > 3) {
+      playerRef.current.seekTo(0, true);
     } else {
-      const lastIdx = activeQueue.length - 1;
-      setCurrentQueueIndex(lastIdx);
-      playerRef.current.loadVideoById(activeQueue[lastIdx]);
+      handleForcePrev();
     }
   };
 
@@ -374,9 +436,11 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
 
   const handleMixMode = (mode: 'mezclar_lista' | 'randomizar' | 'randomizar_favoritos', playlistId?: string) => {
     if (!playerRef.current) return;
+    setIsLoadingTrack(true);
 
     if (mode === 'randomizar_favoritos') {
       if (favorites.length === 0) {
+        setIsLoadingTrack(false);
         alert('Agrega canciones a favoritos para usar esta opción.');
         return;
       }
@@ -401,12 +465,16 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
         }
       }, 1000);
     } else {
-      if (activeQueue.length === 0) return;
+      if (activeQueue.length === 0) {
+        setIsLoadingTrack(false);
+        return;
+      }
       if (mode === 'mezclar_lista') {
         const played = activeQueue.slice(0, currentQueueIndex + 1);
         const remaining = activeQueue.slice(currentQueueIndex + 1);
         const newQueue = [...played, ...shuffleArray(remaining)];
         setActiveQueue(newQueue);
+        setIsLoadingTrack(false);
         // Do not reload video if we just reordered the future tracks
       } else if (mode === 'randomizar') {
         const shuffled = shuffleArray(activeQueue);
@@ -501,46 +569,57 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
     setDraggedIndex(null);
   };
 
-  return (
-    <div className={`w-full h-full flex gap-3 p-1 font-sans text-[#0d1b2a] ${sidebarPosition === 'right' ? 'flex-row-reverse' : 'flex-row'}`}>
-      
-      {/* Sidebar (Tabs) */}
-      <div className="w-20 flex-shrink-0 flex flex-col gap-3 h-full pb-2 z-10 overflow-hidden">
-        {/* Favoritos */}
-        <button 
-          onClick={() => handleMixMode('randomizar_favoritos')}
-          className={`w-14 h-14 mx-auto aero-button aero-tab-button flex flex-col items-center justify-center p-1 shadow-sm shrink-0 ${activePlaylistId === 'favorites-mix' ? 'ring-2 ring-[#9d4edd]' : ''}`}
-          title="Mezcla de Favoritos"
-        >
-          <Heart className="w-6 h-6" style={{ fill: '#9d4edd', stroke: '#7b2cbf', strokeWidth: 2, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.2))' }} />
-          <span className="text-[10px] font-bold mt-0.5 text-[#9d4edd] leading-none">FAVS</span>
-        </button>
+  const sidebarContent = (
+    <div className={`w-14 flex-shrink-0 flex flex-col gap-2 z-10 transition-all duration-300 items-center ${
+      sidebarMode === 'tab' 
+        ? `mt-8 max-h-[380px] aero-glass py-2 px-1 shadow-sm border border-white/60 ${sidebarPosition === 'left' ? 'rounded-l-2xl border-r-0' : 'rounded-r-2xl border-l-0'}` 
+        : 'h-full py-1 overflow-hidden'
+    }`}>
+      {/* Favoritos */}
+      <button 
+        onClick={() => handleMixMode('randomizar_favoritos')}
+        className={`w-11 h-11 mx-auto aero-button aero-tab-button flex flex-col items-center justify-center p-1 shadow-sm shrink-0 ${activePlaylistId === 'favorites-mix' ? 'ring-2 ring-[#9d4edd]' : ''}`}
+        title="Mezcla de Favoritos"
+      >
+        <Heart className="w-5 h-5" style={{ fill: '#9d4edd', stroke: '#7b2cbf', strokeWidth: 2, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.2))' }} />
+        <span className="text-[9px] font-bold mt-0.5 text-[#9d4edd] leading-none">FAVS</span>
+      </button>
 
-        <button 
-          onClick={() => setShowAddSection(!showAddSection)} 
-          className="w-14 h-14 mx-auto aero-button aero-tab-button flex flex-col items-center justify-center p-1 shadow-sm border border-dashed border-[#38b000]/50 shrink-0"
-          title="Añadir Playlist"
-        >
-          <Plus className="w-8 h-8" style={{ stroke: '#38b000', strokeWidth: 3, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.2))' }} />
-        </button>
+      <button 
+        onClick={() => setShowAddSection(!showAddSection)} 
+        className="w-11 h-11 mx-auto aero-button aero-tab-button flex flex-col items-center justify-center p-1 shadow-sm border border-dashed border-[#38b000]/50 shrink-0"
+        title="Añadir Playlist"
+      >
+        <Plus className="w-6 h-6" style={{ stroke: '#38b000', strokeWidth: 3, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.2))' }} />
+      </button>
 
-        <div className="w-14 mx-auto h-px bg-white/40 my-1 shadow-sm shrink-0"></div>
+      <div className="w-8 h-px mx-auto bg-white/40 my-0.5 shadow-sm shrink-0"></div>
 
-        <div className="flex-1 overflow-y-auto aero-scrollbar flex flex-col gap-3 pr-1 pb-4">
-          {playlists.map(p => (
-            <button
-              key={p.id}
-              className={`w-14 h-14 mx-auto aero-button aero-tab-button flex flex-col items-center justify-center gap-1 p-1 relative shrink-0 ${activePlaylistId === p.id ? 'ring-2 ring-[#00b4d8]' : ''}`}
-              onClick={() => loadPlaylistData(p.id, true)}
-              onContextMenu={(e) => handleContextMenu(e, p.id)}
-              title={p.name + "\n(Click derecho para opciones)"}
-            >
-              <Music className="w-6 h-6 mb-1" style={{ stroke: '#00b4d8', strokeWidth: 2.5, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.2))' }} />
-              <span className="text-[10px] font-bold truncate w-full text-center px-1 leading-none text-[#415a77]">{p.name}</span>
-            </button>
-          ))}
-        </div>
+      <div className="flex-1 overflow-x-hidden overflow-y-auto aero-scrollbar flex flex-col gap-2 px-0 pr-0.5 pb-2 items-center w-full min-h-0">
+        {playlists.map(p => (
+          <button
+            key={p.id}
+            className={`w-11 h-11 mx-auto aero-button aero-tab-button flex flex-col items-center justify-center gap-0.5 p-1 relative shrink-0 ${activePlaylistId === p.id ? 'ring-2 ring-[#00b4d8]' : ''}`}
+            onClick={() => loadPlaylistData(p.id, true)}
+            onContextMenu={(e) => handleContextMenu(e, p.id)}
+            title={p.name + "\n(Click derecho para opciones)"}
+          >
+            <Music className="w-4 h-4 mb-0.5" style={{ stroke: '#00b4d8', strokeWidth: 2.5, filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.2))' }} />
+            <span className="text-[9px] font-bold truncate w-full text-center px-0.5 leading-none text-[#415a77]">{p.name}</span>
+          </button>
+        ))}
       </div>
+    </div>
+  );
+
+  const sidebarElement = sidebarMode === 'tab' && document.getElementById('sidebar-portal-target')
+    ? createPortal(sidebarContent, document.getElementById('sidebar-portal-target')!)
+    : sidebarContent;
+
+  return (
+    <div className={`w-full h-full flex gap-2 p-2 font-sans text-[#0d1b2a] relative min-h-0 ${sidebarPosition === 'right' ? 'flex-row-reverse' : 'flex-row'}`}>
+      
+      {sidebarElement}
 
       {/* Context Menu Flotante */}
       {contextMenu.visible && (
@@ -563,7 +642,7 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
       )}
 
       {/* Main Panel */}
-      <div className="flex-1 flex flex-col gap-3 overflow-hidden relative z-10 pr-2 pb-2">
+      <div className="flex-1 flex flex-col gap-2 overflow-hidden relative z-10 min-h-0">
         
         {/* Add Playlist Overlay */}
         {showAddSection && (
@@ -588,25 +667,64 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
         )}
 
         {/* Unified Display and Queue Panel */}
-        <div className="flex-1 aero-glass flex flex-col overflow-hidden relative shadow-sm border border-white/60 mb-2 transition-all duration-300">
+        <div className="flex-1 aero-glass flex flex-col overflow-hidden relative shadow-sm border border-white/60 min-h-0 transition-all duration-300">
           <div className="absolute top-0 left-0 w-full h-1/3 bg-gradient-to-b from-white/60 to-transparent pointer-events-none rounded-t-2xl z-0"></div>
 
           {/* Display / Info Panel */}
-          <div className={`flex flex-col justify-center items-center relative overflow-hidden transition-all duration-300 ${isQueueOpen ? 'h-24 shrink-0 pt-2 pb-1 px-4' : 'flex-1 p-4'}`}>
+          <div className={`flex flex-col justify-between items-center relative overflow-hidden transition-all duration-300 min-h-0 ${isQueueOpen ? 'h-24 shrink-0 pt-2 pb-1 px-3' : 'flex-1 p-3'}`}>
             
-            <MarqueeTitle title={currentTrackInfo.title} isQueueOpen={isQueueOpen} />
-            
-            <div className={`${isQueueOpen ? 'text-[10px]' : 'text-sm'} text-[#415a77] font-semibold tracking-wide uppercase truncate w-full text-center relative z-10 transition-all`}>
-              {currentTrackInfo.author}
+            <div className="w-full text-center flex flex-col items-center shrink-0">
+              <MarqueeTitle title={displayedTrackInfo.title} isQueueOpen={isQueueOpen} />
+              
+              <div className={`${isQueueOpen ? 'text-[10px]' : 'text-xs'} text-[#415a77] font-semibold tracking-wide uppercase truncate w-full text-center relative z-10 transition-all`}>
+                {displayedTrackInfo.author}
+              </div>
             </div>
             
-            <div className={`transition-all duration-300 overflow-hidden flex justify-center w-full ${isQueueOpen ? 'h-0 opacity-0' : 'h-10 opacity-100'}`}>
-              <AudioVisualizer isPlaying={isPlaying} />
+            {/* CD Element with 3D horizontal flip rotation during track loading */}
+            <div className={`transition-all duration-300 overflow-hidden flex justify-center items-center w-full min-h-0 ${isQueueOpen ? 'h-0 opacity-0 my-0' : 'flex-1 my-1.5 opacity-100'}`} style={{ perspective: '1000px' }}>
+              <div className={`transition-all duration-300 ${isLoadingTrack ? 'animate-flip-loop' : isRevealing ? 'animate-flip-reveal' : ''}`}>
+                <div 
+                  className="relative rounded-full overflow-hidden shadow-[0_8px_16px_rgba(0,0,0,0.2)] border-2 border-white/60 cd-spin flex items-center justify-center"
+                  style={{
+                    width: '130px',
+                    height: '130px',
+                    animationPlayState: isPlaying ? 'running' : 'paused',
+                    background: displayedTrackInfo.id 
+                      ? '#ffffff' 
+                      : 'conic-gradient(from 0deg at 50% 50%, #c8c8c8 0%, #e6e6e6 15%, #ffd1dc 25%, #d4f0ff 35%, #e6e6e6 50%, #c8c8c8 65%, #e6e6e6 75%, #ffd1dc 85%, #d4f0ff 95%, #c8c8c8 100%)'
+                  }}
+                >
+                  {displayedTrackInfo.id ? (
+                    <img src={`https://img.youtube.com/vi/${displayedTrackInfo.id}/mqdefault.jpg`} alt="thumbnail" className="w-full h-full object-cover scale-[1.15]" />
+                  ) : (
+                  <div className="w-full h-full flex items-center justify-center opacity-40 mix-blend-overlay">
+                    <div className="w-20 h-20 rounded-full border border-white/50 absolute"></div>
+                    <div className="w-16 h-16 rounded-full border border-white/40 absolute"></div>
+                    <Music className="w-8 h-8 text-white" style={{ filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.5))' }} />
+                  </div>
+                )}
+                {/* CD center hole */}
+                <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border-[3px] border-white/80 shadow-inner z-10" style={{ background: 'radial-gradient(circle, transparent 40%, rgba(255,255,255,0.4) 100%)', backdropFilter: 'blur(2px)' }}>
+                   <div className="w-2.5 h-2.5 bg-white/20 rounded-full mx-auto mt-1 shadow-[inset_0_1px_3px_rgba(0,0,0,0.5)]"></div>
+                </div>
+                {/* Glass overlay for CD look */}
+                <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/50 to-transparent pointer-events-none mix-blend-overlay rounded-full" style={{ filter: 'drop-shadow(0 0 4px rgba(255,255,255,0.8))' }}></div>
+                {/* CD Rings */}
+                <div className="absolute inset-0 rounded-full border border-white/30 pointer-events-none m-1"></div>
+                <div className="absolute inset-0 rounded-full border border-white/20 pointer-events-none m-2.5"></div>
+                <div className="absolute inset-0 rounded-full border border-white/10 pointer-events-none m-4"></div>
+              </div>
+              </div>
             </div>
 
-            <div className={`flex w-full justify-between items-center px-2 font-semibold text-xs z-10 transition-all duration-300 ${isQueueOpen ? 'mt-1' : 'mt-6'}`}>
-              <span className="bg-white/60 px-2 py-0.5 rounded-full shadow-sm">{formatTime(currentTime)}</span>
-              <div className="flex-1 mx-4 flex items-center">
+            <div className={`transition-all duration-300 overflow-hidden flex justify-center w-full shrink-0 ${isQueueOpen ? 'h-0 opacity-0' : 'h-7 opacity-100'}`}>
+              <AudioVisualizer isPlaying={isPlaying || isLoadingTrack} />
+            </div>
+
+            <div className={`flex w-full justify-between items-center px-1 font-semibold text-[11px] z-10 shrink-0 transition-all duration-300 ${isQueueOpen ? 'mt-0.5' : 'mt-1'}`}>
+              <span className="bg-white/60 px-1.5 py-0.5 rounded-full shadow-sm">{formatTime(currentTime)}</span>
+              <div className="flex-1 mx-2 flex items-center">
                 <input 
                   type="range" 
                   min="0" 
@@ -616,7 +734,7 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
                   className="w-full h-2"
                 />
               </div>
-              <span className="bg-white/60 px-2 py-0.5 rounded-full shadow-sm">{formatTime(duration)}</span>
+              <span className="bg-white/60 px-1.5 py-0.5 rounded-full shadow-sm">{formatTime(duration)}</span>
             </div>
           </div>
 
@@ -637,7 +755,16 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
                   isPlaying={index === currentQueueIndex}
                   onClick={(i: number) => {
                     setCurrentQueueIndex(i);
-                    playerRef.current?.loadVideoById(activeQueue[i]);
+                    setIsLoadingTrack(true);
+                    const targetId = activeQueue[i];
+                    if (targetId) {
+                      if (trackCache[targetId]) {
+                        setCurrentTrackInfo({ id: targetId, title: trackCache[targetId].title, author: trackCache[targetId].author });
+                      } else {
+                        setCurrentTrackInfo(prev => ({ id: targetId, title: 'Cargando pista...', author: prev.author }));
+                      }
+                      playerRef.current?.loadVideoById(targetId);
+                    }
                   }}
                   onRemove={handleQueueRemove}
                   onDragStart={handleQueueDragStart}
@@ -654,48 +781,48 @@ export const MusicPlayer: React.FC<{ sidebarPosition?: 'left' | 'right' }> = ({ 
           {/* Queue Toggle Bar */}
           <div 
             onClick={() => setIsQueueOpen(!isQueueOpen)}
-            className="h-6 w-full shrink-0 flex justify-center items-center cursor-pointer hover:bg-white/20 transition-colors group relative z-20 border-t border-white/20"
+            className="h-5 w-full shrink-0 flex justify-center items-center cursor-pointer hover:bg-white/20 transition-colors group relative z-20 border-t border-white/20"
             title={isQueueOpen ? "Ocultar Fila" : "Ver Fila"}
           >
-            <div className="w-12 h-1 bg-[#415a77]/30 rounded-full group-hover:bg-[#415a77]/60 transition-colors"></div>
+            <div className="w-10 h-1 bg-[#415a77]/30 rounded-full group-hover:bg-[#415a77]/60 transition-colors"></div>
           </div>
         </div>
 
         {/* Controls Panel */}
-        <div className="h-28 aero-glass p-3 flex justify-between items-center relative shadow-sm border border-white/60 px-4">
+        <div className="h-[88px] aero-glass p-2 flex justify-between items-center relative shadow-sm border border-white/60 px-3 shrink-0">
           <div className="absolute top-0 left-0 w-full h-1/3 bg-gradient-to-b from-white/40 to-transparent pointer-events-none rounded-t-2xl"></div>
           
-          <div className="flex justify-center items-center gap-2 w-full relative z-10">
+          <div className="flex justify-center items-center gap-1.5 w-full relative z-10">
             <button 
               onClick={toggleFavorite}
               disabled={!currentTrackInfo.id}
-              className={`w-10 h-10 aero-button aero-circle-button ${currentFav ? 'opacity-100 drop-shadow-[0_0_8px_rgba(255,10,84,0.6)]' : 'opacity-60 saturate-50 hover:opacity-80'}`}
+              className={`w-9 h-9 aero-button aero-circle-button ${currentFav ? 'opacity-100 drop-shadow-[0_0_8px_rgba(255,10,84,0.6)]' : 'opacity-60 saturate-50 hover:opacity-80'}`}
               title="Favorito"
             >
-              <Heart className="w-5 h-5 relative z-10" style={{ fill: currentFav ? '#ff0a54' : 'none', stroke: '#ff0a54', strokeWidth: 2, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
+              <Heart className="w-4 h-4 relative z-10" style={{ fill: currentFav ? '#ff0a54' : 'none', stroke: '#ff0a54', strokeWidth: 2, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
             </button>
           
-            <button onClick={handlePrev} className="w-12 h-12 aero-button aero-circle-button" title="Anterior">
-              <SkipBack className="w-6 h-6 relative z-10" style={{ fill: '#00b4d8', stroke: '#0090a8', strokeWidth: 1, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
+            <button onClick={handlePrev} onContextMenu={handleForcePrev} className="w-11 h-11 aero-button aero-circle-button" title="Anterior (Clic derecho para saltar obligatoriamente)">
+              <SkipBack className="w-5 h-5 relative z-10" style={{ fill: '#00b4d8', stroke: '#0090a8', strokeWidth: 1, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
             </button>
 
-            <button onClick={handlePlayPause} className="w-16 h-16 aero-button aero-circle-button" title="Reproducir/Pausar">
-              {isPlaying 
-                ? <Pause className="w-8 h-8 relative z-10" style={{ fill: '#38b000', stroke: '#2d8f00', strokeWidth: 1, filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.35))' }} /> 
-                : <Play className="w-8 h-8 ml-1 relative z-10" style={{ fill: '#38b000', stroke: '#2d8f00', strokeWidth: 1, filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.35))' }} />}
+            <button onClick={handlePlayPause} className="w-14 h-14 aero-button aero-circle-button" title="Reproducir/Pausar">
+              {(isPlaying || isLoadingTrack)
+                ? <Pause className="w-7 h-7 relative z-10" style={{ fill: '#38b000', stroke: '#2d8f00', strokeWidth: 1, filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.35))' }} /> 
+                : <Play className="w-7 h-7 ml-0.5 relative z-10" style={{ fill: '#38b000', stroke: '#2d8f00', strokeWidth: 1, filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.35))' }} />}
             </button>
 
-            <button onClick={handleNext} className="w-12 h-12 aero-button aero-circle-button" title="Siguiente">
-              <SkipForward className="w-6 h-6 relative z-10" style={{ fill: '#00b4d8', stroke: '#0090a8', strokeWidth: 1, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
+            <button onClick={handleNext} className="w-11 h-11 aero-button aero-circle-button" title="Siguiente">
+              <SkipForward className="w-5 h-5 relative z-10" style={{ fill: '#00b4d8', stroke: '#0090a8', strokeWidth: 1, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
             </button>
 
             <div className="group relative flex items-center justify-center">
-              <div className="w-10 h-10 flex items-center justify-center aero-button aero-circle-button cursor-pointer">
-                <Volume2 className="w-5 h-5 relative z-10" style={{ stroke: '#415a77', strokeWidth: 2.5, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
+              <div className="w-9 h-9 flex items-center justify-center aero-button aero-circle-button cursor-pointer">
+                <Volume2 className="w-4 h-4 relative z-10" style={{ stroke: '#415a77', strokeWidth: 2.5, filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.3))' }} />
               </div>
               
               <div className="absolute bottom-full right-0 hidden group-hover:flex items-center z-50 pb-2">
-                <div className="aero-glass p-3 w-28 rounded-full shadow-lg flex items-center">
+                <div className="aero-glass p-2.5 w-28 rounded-full shadow-lg flex items-center">
                   <input 
                     type="range" 
                     min="0" 

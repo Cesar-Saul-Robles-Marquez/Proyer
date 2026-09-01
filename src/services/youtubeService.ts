@@ -95,11 +95,15 @@ export const saveFavorites = async (favorites: FavoriteTrack[]): Promise<void> =
   }
 };
 
+let memoryCache: Record<string, TrackMetadata> | null = null;
+
 // Track Metadata Cache
 export const getTrackCache = async (): Promise<Record<string, TrackMetadata>> => {
+  if (memoryCache) return memoryCache;
   try {
     const data = await storeGet(CACHE_KEY);
-    return data || {};
+    memoryCache = data || {};
+    return memoryCache!;
   } catch (e) {
     console.error('Failed to get track cache', e);
     return {};
@@ -107,6 +111,7 @@ export const getTrackCache = async (): Promise<Record<string, TrackMetadata>> =>
 };
 
 export const saveTrackCache = async (cache: Record<string, TrackMetadata>): Promise<void> => {
+  memoryCache = cache;
   try {
     await storeSet(CACHE_KEY, cache);
   } catch (e) {
